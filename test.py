@@ -50,8 +50,8 @@ class PromptIRModel(pl.LightningModule):
 
 def test_Denoise(net, dataset, sigma=15):
     output_path = testopt.output_path + 'denoise/' + str(sigma) + '/'
-    subprocess.check_output(['mkdir', '-p', output_path])
-    
+    os.makedirs(output_path, exist_ok=True)
+
 
     dataset.set_sigma(sigma)
     testloader = DataLoader(dataset, batch_size=1, pin_memory=True, shuffle=False, num_workers=0)
@@ -61,7 +61,8 @@ def test_Denoise(net, dataset, sigma=15):
 
     with torch.no_grad():
         for ([clean_name], degrad_patch, clean_patch) in tqdm(testloader):
-            degrad_patch, clean_patch = degrad_patch.cuda(), clean_patch.cuda()
+            degrad_patch, clean_patch = degrad_patch.to(device),  clean_patch.to(device)
+
 
             restored = net(degrad_patch)
             temp_psnr, temp_ssim, N = compute_psnr_ssim(restored, clean_patch)
@@ -72,11 +73,14 @@ def test_Denoise(net, dataset, sigma=15):
 
         print("Denoise sigma=%d: psnr: %.2f, ssim: %.4f" % (sigma, psnr.avg, ssim.avg))
 
-
+def ensure_dir(path: str):
+    os.makedirs(path, exist_ok=True)
 
 def test_Derain_Dehaze(net, dataset, task="derain"):
     output_path = testopt.output_path + task + '/'
-    subprocess.check_output(['mkdir', '-p', output_path])
+    ensure_dir(output_path)
+    print("Saving results to ", output_path)
+    # subprocess.check_output(['mkdir', '-p', output_path])
 
     dataset.set_dataset(task)
     testloader = DataLoader(dataset, batch_size=1, pin_memory=True, shuffle=False, num_workers=0)
@@ -86,7 +90,9 @@ def test_Derain_Dehaze(net, dataset, task="derain"):
 
     with torch.no_grad():
         for ([degraded_name], degrad_patch, clean_patch) in tqdm(testloader):
-            degrad_patch, clean_patch = degrad_patch.cuda(), clean_patch.cuda()
+            print("Processing ", degraded_name)
+            degrad_patch, clean_patch = degrad_patch.to(device), clean_patch.to(device)
+
 
             restored = net(degrad_patch)
             temp_psnr, temp_ssim, N = compute_psnr_ssim(restored, clean_patch)
@@ -137,8 +143,11 @@ if __name__ == '__main__':
 
     print("CKPT name : {}".format(ckpt_path))
 
-    net  = PromptIRModel().load_from_checkpoint(ckpt_path).cuda()
+    device = torch.device("cuda:0") if (testopt.cuda >= 0 and torch.cuda.is_available()) else torch.device("cpu")
+    net = PromptIRModel.load_from_checkpoint(ckpt_path)  # classmethod ✔
+    net = net.to(device)
     net.eval()
+
 
     
     if testopt.mode == 0:
@@ -157,7 +166,7 @@ if __name__ == '__main__':
         for name in derain_splits:
             print('Start testing {} rain streak removal...'.format(name))
             testopt.derain_path = os.path.join(derain_base_path,name)
-            derain_set = DerainDehazeDataset(opt,addnoise=False,sigma=15)
+            derain_set = DerainDehazeDataset(testopt,addnoise=False,sigma=15)
             test_Derain_Dehaze(net, derain_set, task="derain")
     elif testopt.mode == 2:
         print('Start testing SOTS...')

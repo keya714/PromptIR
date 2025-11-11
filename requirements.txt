@@ -1,0 +1,11 @@
+numpy
+tqdm
+torch
+transformers
+Pillow
+torchvision
+scikit-image
+scikit-video
+matplotlib
+einops
+lightning

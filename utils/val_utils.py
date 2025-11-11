@@ -47,24 +47,74 @@ def accuracy(output, target, topk=(1,)):
     return res
 
 
-def compute_psnr_ssim(recoverd, clean):
-    assert recoverd.shape == clean.shape
-    recoverd = np.clip(recoverd.detach().cpu().numpy(), 0, 1)
-    clean = np.clip(clean.detach().cpu().numpy(), 0, 1)
+# def compute_psnr_ssim(recoverd, clean):
+#     assert recoverd.shape == clean.shape
+#     recoverd = np.clip(recoverd.detach().cpu().numpy(), 0, 1)
+#     clean = np.clip(clean.detach().cpu().numpy(), 0, 1)
 
-    recoverd = recoverd.transpose(0, 2, 3, 1)
-    clean = clean.transpose(0, 2, 3, 1)
-    psnr = 0
-    ssim = 0
+#     recoverd = recoverd.transpose(0, 2, 3, 1)
+#     clean = clean.transpose(0, 2, 3, 1)
+#     psnr = 0
+#     ssim = 0
 
-    for i in range(recoverd.shape[0]):
-        # psnr_val += compare_psnr(clean[i], recoverd[i])
-        # ssim += compare_ssim(clean[i], recoverd[i], multichannel=True)
-        psnr += peak_signal_noise_ratio(clean[i], recoverd[i], data_range=1)
-        ssim += structural_similarity(clean[i], recoverd[i], data_range=1, multichannel=True)
+#     for i in range(recoverd.shape[0]):
+#         # psnr_val += compare_psnr(clean[i], recoverd[i])
+#         # ssim += compare_ssim(clean[i], recoverd[i], multichannel=True)
+#         psnr += peak_signal_noise_ratio(clean[i], recoverd[i], data_range=1)
+#         ssim += structural_similarity(clean[i], recoverd[i], data_range=1, multichannel=True)
 
-    return psnr / recoverd.shape[0], ssim / recoverd.shape[0], recoverd.shape[0]
+#     return psnr / recoverd.shape[0], ssim / recoverd.shape[0], recoverd.shape[0]
+from skimage.metrics import structural_similarity as ssim_metric
+from skimage.metrics import peak_signal_noise_ratio as psnr_metric
+import torch
 
+def _to_hwc01(x):
+    # x can be torch.Tensor or np.ndarray, range [0,1]
+    if torch.is_tensor(x):
+        x = x.detach().cpu().clamp(0, 1).numpy()
+    # NCHW -> NHWC
+    if x.ndim == 4:      # (N,C,H,W)
+        x = np.transpose(x, (0, 2, 3, 1))  # (N,H,W,C)
+    elif x.ndim == 3:    # (C,H,W) or (H,W,C)
+        if x.shape[0] in (1, 3):           # (C,H,W)
+            x = np.transpose(x, (1, 2, 0)) # (H,W,C)
+        else:
+            pass                            # already (H,W,C)
+    return x
+
+def compute_psnr_ssim(restored, clean):
+    rec = _to_hwc01(restored)
+    gt  = _to_hwc01(clean)
+
+    # Add batch dim if missing
+    if rec.ndim == 3: rec = rec[None, ...]
+    if gt.ndim  == 3: gt  = gt[None,  ...]
+
+    N = rec.shape[0]
+    psnr_sum = 0.0
+    ssim_sum = 0.0
+
+    for i in range(N):
+        r = np.ascontiguousarray(rec[i])
+        c = np.ascontiguousarray(gt[i])
+
+        h, w = r.shape[:2]
+        # window must be odd and <= min(h, w)
+        win = min(7, h, w)
+        if win % 2 == 0:
+            win -= 1
+        if win < 1:
+            win = 1  # extreme fallback
+
+        psnr_sum += psnr_metric(c, r, data_range=1.0)
+        # new API uses channel_axis instead of multichannel
+        try:
+            ssim_sum += ssim_metric(c, r, data_range=1.0, channel_axis=2, win_size=win)
+        except TypeError:
+            # for older scikit-image
+            ssim_sum += ssim_metric(c, r, data_range=1.0, multichannel=True, win_size=win)
+
+    return psnr_sum / N, ssim_sum / N, N
 
 def compute_niqe(image):
     image = np.clip(image.detach().cpu().numpy(), 0, 1)
